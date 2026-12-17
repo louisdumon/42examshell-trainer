@@ -2,18 +2,30 @@
 
 SPOILERS : ce fichier contient une solution pour chaque exo. Ne pas ouvrir.
 """
+import ast
+import heapq
 from collections import Counter, deque
 
 EXERCISES = {}
 
 
-def exercise(name, funcs, forbidden=(), alts=None, timeout=15.0):
+def exercise(name, funcs, forbidden=(), alts=None, timeout=15.0,
+             required=None, student=None, parse=None, show=None):
     """Déclare un exo : fonctions de référence, interprétations alternatives
-    (pour écarter les tests ambigus) et générateur de tests."""
+    (pour écarter les tests ambigus) et générateur de tests.
+
+    required : noms que le rendu doit définir (par défaut les clés de funcs).
+    student  : fname -> fabrique(module) quand le test n'appelle pas directement
+               une fonction du rendu (classes, aller-retour…).
+    parse    : lit un exemple de l'énoncé -> (fname, args).
+    show     : fname -> fonction qui affiche l'appel d'un test raté.
+    """
     def deco(gen):
         EXERCISES[name] = {
             "name": name, "funcs": funcs, "gen": gen,
             "forbidden": list(forbidden), "alts": alts or [], "timeout": timeout,
+            "required": list(required or funcs), "student": student or {},
+            "parse": parse, "show": show or {},
         }
         return gen
     return deco
@@ -71,7 +83,7 @@ def r_decompress(s):
     return "".join(out)
 
 
-@exercise("py_compress_decompress", {"compress": r_compress, "decompress": r_decompress})
+@exercise("compress_decompress", {"compress": r_compress, "decompress": r_decompress})
 def g_compress_decompress(rng):
     for s in ["", "a", "ab", "aa", "abc", "aaaaaaaaa", "aaaaaaaaaa", "a" * 12, "a" * 100,
               "abababab", "aabbaa", "Aa", "a b", "z" * 35]:
@@ -111,22 +123,22 @@ def r_nebular(action, data):
     return _nebular(action, data, False)
 
 
-@exercise("py_nebular_compressor", {"py_nebular_compressor": r_nebular},
-          alts=[{"py_nebular_compressor": lambda a, d: _nebular(a, d, True)}])
+@exercise("nebular_compressor", {"nebular_compressor": r_nebular},
+          alts=[{"nebular_compressor": lambda a, d: _nebular(a, d, True)}])
 def g_nebular(rng):
     for s in ["a", "ab", "aa", "a" * 9, "a" * 18, "a" * 27, "a" * 12, "a" * 25, "ab" * 6, "aaabbb", "Zz"]:
-        yield "py_nebular_compressor", ("compress", s), "cas limite"
+        yield "nebular_compressor", ("compress", s), "cas limite"
     for s in ["a", "a2", "a9", "a9a9", "a9a3", "abc", "a2b3c4"]:
-        yield "py_nebular_compressor", ("decompress", s), "cas limite"
+        yield "nebular_compressor", ("decompress", s), "cas limite"
     for action in ["Compress", "COMPRESS", "zip", "decompres", " compress", "compress "]:
-        yield "py_nebular_compressor", (action, "aab"), "action invalide"
-    yield "py_nebular_compressor", ("compress", runs(rng, "abcd", 400, 40)), "perf"
+        yield "nebular_compressor", (action, "aab"), "action invalide"
+    yield "nebular_compressor", ("compress", runs(rng, "abcd", 400, 40)), "perf"
     while True:
         s = runs(rng, "abcxyzAB", rng.randint(1, 7), rng.choice([4, 12, 30]))
         if rng.random() < 0.5:
-            yield "py_nebular_compressor", ("compress", s)
+            yield "nebular_compressor", ("compress", s)
         else:
-            yield "py_nebular_compressor", ("decompress", r_nebular("compress", s))
+            yield "nebular_compressor", ("decompress", r_nebular("compress", s))
 
 
 def r_spiral(n):
@@ -143,7 +155,7 @@ def r_spiral(n):
     return grid
 
 
-@exercise("py_spiral_matrix", {"generate_spiral": r_spiral})
+@exercise("spiral_matrix", {"generate_spiral": r_spiral})
 def g_spiral(rng):
     for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 20, 25, 31, 50]:
         yield "generate_spiral", (n,), "taille"
@@ -185,7 +197,7 @@ def rand_dag(rng, n, p):
     return {k: graph[k] for k in keys}, order
 
 
-@exercise("py_graph_cycle_detector", {"py_graph_cycle_detector": r_cycle},
+@exercise("graph_cycle_detector", {"graph_cycle_detector": r_cycle},
           forbidden=["graphlib.TopologicalSorter"])
 def g_cycle(rng):
     fixed = [
@@ -200,12 +212,12 @@ def g_cycle(rng):
         {1: [2], 2: [3], 3: [], 4: [4]},
     ]
     for g in fixed:
-        yield "py_graph_cycle_detector", (g,), "cas limite"
+        yield "graph_cycle_detector", (g,), "cas limite"
     big, order = rand_dag(rng, 250, 0.08)
-    yield "py_graph_cycle_detector", (big,), "perf"
+    yield "graph_cycle_detector", (big,), "perf"
     big2 = {k: list(v) for k, v in big.items()}
     big2[order[-1]].append(order[0])
-    yield "py_graph_cycle_detector", (big2,), "perf"
+    yield "graph_cycle_detector", (big2,), "perf"
     while True:
         n = rng.randint(1, 10)
         g, order = rand_dag(rng, n, rng.choice([0.2, 0.4, 0.6]))
@@ -221,7 +233,7 @@ def g_cycle(rng):
         if rng.random() < 0.15:
             u = rng.choice(order)
             g[u] = g[u] + g[u]
-        yield "py_graph_cycle_detector", (g,)
+        yield "graph_cycle_detector", (g,)
 
 
 def _rooms(meetings, free, key, earliest):
@@ -241,10 +253,10 @@ def r_rooms(meetings):
     return _rooms(meetings, lambda end, start: end <= start, lambda m: m[0], False)
 
 
-@exercise("py_room_scheduler", {"py_room_scheduler": r_rooms}, alts=[
-    {"py_room_scheduler": lambda m: _rooms(m, lambda e, s: e < s, lambda x: x[0], False)},
-    {"py_room_scheduler": lambda m: _rooms(m, lambda e, s: e <= s, lambda x: (x[0], x[1]), False)},
-    {"py_room_scheduler": lambda m: _rooms(m, lambda e, s: e <= s, lambda x: x[0], True)},
+@exercise("room_scheduler", {"room_scheduler": r_rooms}, alts=[
+    {"room_scheduler": lambda m: _rooms(m, lambda e, s: e < s, lambda x: x[0], False)},
+    {"room_scheduler": lambda m: _rooms(m, lambda e, s: e <= s, lambda x: (x[0], x[1]), False)},
+    {"room_scheduler": lambda m: _rooms(m, lambda e, s: e <= s, lambda x: x[0], True)},
 ])
 def g_rooms(rng):
     fixed = [
@@ -254,11 +266,11 @@ def g_rooms(rng):
         [[0, 10], [1, 11], [2, 12], [11, 13]],
     ]
     for m in fixed:
-        yield "py_room_scheduler", (m,), "cas limite"
+        yield "room_scheduler", (m,), "cas limite"
     while True:
         n = rng.randint(1, 9)
         starts = rng.sample(range(0, 60), n)
-        yield "py_room_scheduler", ([[s, s + rng.randint(1, 25)] for s in starts],)
+        yield "room_scheduler", ([[s, s + rng.randint(1, 25)] for s in starts],)
 
 
 def r_islands(matrix):
@@ -287,7 +299,7 @@ def rand_grid(rng, h, w, p):
     return [["1" if rng.random() < p else "0" for _ in range(w)] for _ in range(h)]
 
 
-@exercise("py_island_matrix_counter", {"island_matrix_counter": r_islands})
+@exercise("island_matrix_counter", {"island_matrix_counter": r_islands})
 def g_islands(rng):
     fixed = [
         [[]], [["0"]], [["1"]], [["1", "1"]], [["1"], ["1"]], [["1", "0", "1"]],
@@ -329,7 +341,7 @@ def r_prism(grid, pattern):
     return out
 
 
-@exercise("py_prism_detector", {"prism_detector": r_prism},
+@exercise("prism_detector", {"prism_detector": r_prism},
           alts=[{"prism_detector": lambda g, p: sorted(r_prism(g, p))}])
 def g_prism(rng):
     fixed = [
@@ -367,7 +379,7 @@ def r_ladder(start, end, sentence):
     return 0
 
 
-@exercise("py_word_ladder", {"word_ladder": r_ladder})
+@exercise("word_ladder", {"word_ladder": r_ladder})
 def g_ladder(rng):
     fixed = [
         ("a", "c", ["a", "b", "c"]), ("hot", "dog", ["hot", "dog"]), ("hit", "hot", ["hot"]),
@@ -408,7 +420,7 @@ def r_rotation(arr1, arr2):
     return n == 0 or any(arr1[k:] + arr1[:k] == arr2 for k in range(n))
 
 
-@exercise("py_array_rotation_detector", {"array_rotation_detector": r_rotation},
+@exercise("array_rotation_detector", {"array_rotation_detector": r_rotation},
           forbidden=["collections.deque.rotate()"])
 def g_rotation(rng):
     fixed = [([1], [1]), ([1], [2]), ([1], []), ([], [1]), ([1, 2], [2, 1]), ([1, 1, 2], [1, 2, 1]),
@@ -443,7 +455,7 @@ def r_constellation(stars, dim):
     return ["".join(row) for row in grid]
 
 
-@exercise("py_constellation_mapper", {"constellation_mapper": r_constellation})
+@exercise("constellation_mapper", {"constellation_mapper": r_constellation})
 def g_constellation(rng):
     fixed = [([], 0), ([(0, 0)], 1), ([(0, 0)], 0), ([(-1, 0), (0, -1)], 2), ([(-1, -1)], 3),
              ([(0, 2), (2, 0)], 3), ([(3, 3)], 3), ([(0, 0), (0, 0), (0, 0)], 1), ([(2, 1)], 4)]
@@ -464,7 +476,7 @@ def r_intersection(lists):
     return sorted(common)
 
 
-@exercise("py_list_intersection_finder", {"list_intersection_finder": r_intersection})
+@exercise("list_intersection_finder", {"list_intersection_finder": r_intersection})
 def g_intersection(rng):
     fixed = [[[]], [[], []], [[1, 1, 1]], [[1, 2], [1, 2]], [[1, 2], [2, 3], [3, 4]],
              [[-3, -1, 0, 2], [-3, 0, 5]], [[1, 2, 3], [1, 2, 3], []], [[2, 2, 2], [2]]]
@@ -481,7 +493,7 @@ def r_merge(lists):
     return sorted(x for lst in lists for x in lst)
 
 
-@exercise("py_merge_sorted_lists", {"merge_sorted_lists": r_merge},
+@exercise("merge_sorted_lists", {"merge_sorted_lists": r_merge},
           forbidden=["sorted()", ".sort()", "heapq.merge()"])
 def g_merge(rng):
     fixed = [[], [[], [], []], [[1, 2, 3]], [[1], []], [[0, 0], [0], [0, 0, 0]],
@@ -510,7 +522,7 @@ def r_palindrome(s):
     return cuts[n - 1]
 
 
-@exercise("py_palindrome_partitioner", {"palindrome_partitioner": r_palindrome})
+@exercise("palindrome_partitioner", {"palindrome_partitioner": r_palindrome})
 def g_palindrome(rng):
     for s in ["", "a", "aa", "ab", "aaa", "abba", "abcba", "abacaba", "abcd", "aabb", "banana",
               "racecar", "noonabbad", "aaaaaaaaaaaaaaaaaaaab", "abcdefghijklmnop"]:
@@ -560,7 +572,7 @@ PKG_NAMES = ["api", "app", "auth", "cache", "core", "db", "driver", "log", "net"
              "ui", "utils", "web", "A", "B", "C", "D", "x", "y", "z"]
 
 
-@exercise("py_package_dependency_resolver",
+@exercise("package_dependency_resolver",
           {"package_dependency_resolver": lambda p: _packages(p, "layer")},
           forbidden=["graphlib.TopologicalSorter"],
           alts=[{"package_dependency_resolver": lambda p: _packages(p, "fifo")}])
@@ -600,7 +612,7 @@ def r_window(nums, k):
     return [max(nums[i:i + k]) for i in range(len(nums) - k + 1)]
 
 
-@exercise("py_sliding_window_maximum", {"sliding_window_maximum": r_window})
+@exercise("sliding_window_maximum", {"sliding_window_maximum": r_window})
 def g_window(rng):
     fixed = [([1], 1), ([1], 2), ([1], 0), ([1, 2], -1), ([], 0), ([-5, -2, -9], 2),
              ([3, 3, 3], 2), ([9, 8, 7, 6], 4), ([1, 3, 1, 2, 0, 5], 3), ([4, 2, 12, 3], 1)]
@@ -635,7 +647,7 @@ def balanced(rng, depth):
     return balanced(rng, depth - 1) + o + balanced(rng, depth - 1) + c + balanced(rng, depth - 1)
 
 
-@exercise("py_bracket_validator", {"bracket_validator": r_brackets})
+@exercise("bracket_validator", {"bracket_validator": r_brackets})
 def g_brackets(rng):
     for s in ["(", ")", "]", "{", ")(", "((", "))", "[(])", "{[()]}", "(((((((((())))))))))",
               "abc", "([]{})", "(a[b{c}d]e)", "}{", "{[}]", "(()"]:
@@ -655,7 +667,7 @@ def r_cryptic(strings):
     return sorted(strings, key=lambda s: (len(s), s.lower()))
 
 
-@exercise("py_cryptic_sorter", {"cryptic_sorter": r_cryptic}, forbidden=["sorted()", ".sort()"],
+@exercise("cryptic_sorter", {"cryptic_sorter": r_cryptic}, forbidden=["sorted()", ".sort()"],
           alts=[{"cryptic_sorter": lambda st: sorted(st, key=lambda s: (len(s), s.upper()))}])
 def g_cryptic(rng):
     fixed = [["a"], ["b", "a"], ["B", "a"], ["a", "B"], ["Ab", "aB", "ab"], ["", "a", ""],
@@ -675,7 +687,7 @@ def r_echo(text):
     return bool(letters) and letters == letters[::-1]
 
 
-@exercise("py_echo_validator", {"echo_validator": r_echo})
+@exercise("echo_validator", {"echo_validator": r_echo})
 def g_echo(rng):
     for s in ["a", "A", "ab", "aA", "Aa b", "abBA", "No lemon, no melon", "Step on no pets!",
               "Eva, can I see bees in a cave?", "hello olleh", "abca", "  a  "]:
@@ -698,7 +710,7 @@ def r_mirror(matrix):
     return [row[::-1] for row in matrix]
 
 
-@exercise("py_mirror_matrix", {"mirror_matrix": r_mirror})
+@exercise("mirror_matrix", {"mirror_matrix": r_mirror})
 def g_mirror(rng):
     for m in [[], [[]], [[1]], [[1], [2], [3]], [[1, 1, 2]], [[0, 0], [0, 0]]]:
         yield "mirror_matrix", (m,), "cas limite"
@@ -715,7 +727,7 @@ def r_hidenp(small, big):
     return i == len(small)
 
 
-@exercise("py_hidenp", {"hidenp": r_hidenp})
+@exercise("hidenp", {"hidenp": r_hidenp})
 def g_hidenp(rng):
     for a, b in [("", ""), ("a", ""), ("a", "a"), ("A", "a"), ("abc", "abc"), ("abc", "cba"),
                  ("aab", "ab"), ("ab", "aab"), ("ab", "ba"), ("aa", "a_a")]:
@@ -737,7 +749,7 @@ def r_inter(s1, s2):
     return out
 
 
-@exercise("py_inter", {"inter": r_inter})
+@exercise("inter", {"inter": r_inter})
 def g_inter(rng):
     for a, b in [("", ""), ("abc", ""), ("aaa", "a"), ("aA", "A"), ("a b", " "), ("zyx", "xyz"),
                  ("padinton", "paqefwtdjetyiytjneytjoeyjnejeyj")]:
@@ -771,7 +783,7 @@ def r_base(number, from_base, to_base_):
     return to_base(value, to_base_)
 
 
-@exercise("py_number_base_converter", {"number_base_converter": r_base})
+@exercise("number_base_converter", {"number_base_converter": r_base})
 def g_base(rng):
     fixed = [("0", 10, 2), ("0", 2, 36), ("1", 2, 2), ("10", 10, 10), ("007", 10, 2), ("Z", 36, 2),
              ("ZZ", 36, 10), ("1010", 2, 16), ("2", 2, 10), ("9", 8, 10), ("A", 10, 16),
@@ -792,7 +804,7 @@ def r_pattern(text):
                if a.isdigit() and b.isdigit() and int(b) == int(a) + 1)
 
 
-@exercise("py_pattern_tracker", {"pattern_tracker": r_pattern})
+@exercise("pattern_tracker", {"pattern_tracker": r_pattern})
 def g_pattern(rng):
     for s in ["", "1", "12", "21", "90", "89", "0123456789", "1212", "11", "a1b", "12 23"]:
         yield "pattern_tracker", (s,), "cas limite"
@@ -806,7 +818,7 @@ def r_anagram(s1, s2):
     return norm(s1) == norm(s2)
 
 
-@exercise("py_anagram", {"anagram": r_anagram})
+@exercise("anagram", {"anagram": r_anagram})
 def g_anagram(rng):
     for a, b in [("a", "A"), ("a", "b"), ("", " "), ("ab", "a b"), ("aab", "abb"), ("a", "aa"),
                  ("School master", "The classroom"), ("Astronomer", "Moon starer"), ("abc", "")]:
@@ -825,7 +837,7 @@ def r_shadow(list1, list2):
     return sorted(list1 + list2)
 
 
-@exercise("py_shadow_merge", {"shadow_merge": r_shadow})
+@exercise("shadow_merge", {"shadow_merge": r_shadow})
 def g_shadow(rng):
     for a, b in [([], []), ([1], []), ([], [1]), ([5], [1]), ([1, 1], [1, 1]), ([-3, 0], [-5, 2]),
                  ([4, 5, 6], [1, 2, 3])]:
@@ -841,7 +853,7 @@ def r_permutation(s1, s2):
     return Counter(s1) == Counter(s2)
 
 
-@exercise("py_string_permutation_checker", {"string_permutation_checker": r_permutation})
+@exercise("string_permutation_checker", {"string_permutation_checker": r_permutation})
 def g_permutation(rng):
     for a, b in [("a", "a"), ("a", "A"), ("ab", "ba "), (" ", " "), ("aab", "abb"), ("!?", "?!"),
                  ("a", "aa"), ("dormitory", "dirty room")]:
@@ -872,7 +884,7 @@ def r_sculptor(text):
     return "".join(out)
 
 
-@exercise("py_string_sculptor", {"string_sculptor": r_sculptor})
+@exercise("string_sculptor", {"string_sculptor": r_sculptor})
 def g_sculptor(rng):
     for s in ["a", "A", "ab", "AB", "1", "   ", "a1b", "a b c d", "!!!aaa", "HELLO"]:
         yield "string_sculptor", (s,), "cas limite"
@@ -888,7 +900,7 @@ def r_twist(arr, k):
     return arr[n - k:] + arr[:n - k]
 
 
-@exercise("py_twist_sequence", {"twist_sequence": r_twist})
+@exercise("twist_sequence", {"twist_sequence": r_twist})
 def g_twist(rng):
     for a, k in [([1], 0), ([1], 1), ([1], 100), ([1, 2], 2), ([1, 2], 3), ([], 0),
                  ([1, 2, 3, 4], 4), ([1, 2, 3, 4], 8), ([1, 1, 2], 1)]:
@@ -910,10 +922,433 @@ def r_whisper(text, shift):
     return "".join(out)
 
 
-@exercise("py_whisper_cipher", {"whisper_cipher": r_whisper})
+@exercise("whisper_cipher", {"whisper_cipher": r_whisper})
 def g_whisper(rng):
     for t, s in [("a", 0), ("z", 1), ("Z", 1), ("a", -1), ("A", -1), ("abc", 26), ("abc", 52),
                  ("abc", -27), ("xyz", 100), ("Hello, World!", -5), ("123 !?", 7)]:
         yield "whisper_cipher", (t, s), "cas limite"
     while True:
         yield "whisper_cipher", (rand_str(rng, "abcxyzABCXYZ 1!", 0, 15), rng.randint(-60, 60))
+
+
+# ==========================================================================
+# RANG 6
+# ==========================================================================
+
+def run_ops(cls, ctor, ops, void=()):
+    """Crée l'objet puis enchaîne les appels ; renvoie la liste des résultats.
+
+    Les méthodes de `void` (-> None) ne comptent pas dans le résultat.
+    ("find_eq", (x, y)) compare deux représentants : obj.find(x) == obj.find(y).
+    """
+    obj = cls(*ctor)
+    out = []
+    for meth, args in ops:
+        if meth == "find_eq":
+            out.append(obj.find(args[0]) == obj.find(args[1]))
+        elif meth in void:
+            getattr(obj, meth)(*args)
+            out.append(None)
+        else:
+            out.append(getattr(obj, meth)(*args))
+    return out
+
+
+def class_exercise(name, cls_name, ref_cls, var, void=(), **kw):
+    """Exo « classe » : un test = constructeur + suite d'appels de méthodes."""
+    def ref(ctor, ops):
+        return run_ops(ref_cls, ctor, ops, void)
+
+    def student(module):
+        cls = getattr(module, cls_name)
+        return lambda ctor, ops: run_ops(cls, ctor, ops, void)
+
+    def show(args):
+        ctor, ops = args
+        parts = [f"{var} = {cls_name}({', '.join(map(repr, ctor))})"]
+        for meth, a in ops:
+            if meth == "find_eq":
+                parts.append(f"{var}.find({a[0]!r}) == {var}.find({a[1]!r})")
+            else:
+                parts.append(f"{var}.{meth}({', '.join(map(repr, a))})")
+        return "; ".join(parts)
+
+    def parse(text):
+        stmts = [s.strip() for s in text.split(";") if s.strip()]
+        first = ast.parse(stmts[0]).body[0].value
+        ctor = tuple(ast.literal_eval(a) for a in first.args)
+        ops = []
+        for s in stmts[1:]:
+            e = ast.parse(s, mode="eval").body
+            if isinstance(e, ast.Compare):
+                ops.append(("find_eq", (ast.literal_eval(e.left.args[0]),
+                                        ast.literal_eval(e.comparators[0].args[0]))))
+            else:
+                ops.append((e.func.attr, tuple(ast.literal_eval(a) for a in e.args)))
+        return cls_name, (ctor, ops)
+
+    return exercise(name, {cls_name: ref}, required=[cls_name], student={cls_name: student},
+                    parse=parse, show={cls_name: show}, **kw)
+
+
+# --- prefix_dictionary ----------------------------------------------------
+
+class RefPrefixDictionary:
+    def __init__(self):
+        self.words, self.prefixes = set(), set()
+
+    def insert(self, word):
+        self.words.add(word)
+        self.prefixes.update(word[:i] for i in range(len(word) + 1))
+
+    def search(self, word):
+        return word in self.words
+
+    def starts_with(self, prefix):
+        return prefix in self.prefixes
+
+
+@class_exercise("prefix_dictionary", "PrefixDictionary", RefPrefixDictionary, "d", void=("insert",))
+def g_prefix_dictionary(rng):
+    yield "PrefixDictionary", ((), [("search", ("a",)), ("starts_with", ("a",))]), "cas limite"
+    yield "PrefixDictionary", ((), [("insert", ("a",)), ("search", ("a",)), ("search", ("aa",)),
+                                    ("starts_with", ("a",))]), "cas limite"
+    yield "PrefixDictionary", ((), [("insert", ("abc",)), ("insert", ("abc",)), ("search", ("abc",)),
+                                    ("search", ("ab",)), ("starts_with", ("abcd",))]), "cas limite"
+    words = [rand_str(rng, "abcdefghij", 5, 12) for _ in range(3000)]
+    ops = [("insert", (w,)) for w in words]
+    ops += [(rng.choice(("search", "starts_with")), (rand_str(rng, "abcdefghij", 1, 8),)) for _ in range(3000)]
+    yield "PrefixDictionary", ((), ops), "perf"
+    while True:
+        alpha = rng.choice(("ab", "abc", "abcde", "xyz"))
+        ops = []
+        for _ in range(rng.randint(1, 25)):
+            meth = rng.choice(("insert", "insert", "search", "starts_with"))
+            ops.append((meth, (rand_str(rng, alpha, 1, 6),)))
+        yield "PrefixDictionary", ((), ops)
+
+
+# --- pack_strings ---------------------------------------------------------
+
+def _pack_parse(text):
+    e = ast.parse(text, mode="eval").body
+    return "roundtrip", (ast.literal_eval(e.args[0].args[0]),)
+
+
+def _pack_student(module):
+    def roundtrip(strs):
+        packed = module.pack(list(strs))
+        if not isinstance(packed, str):
+            return f"pack() a renvoyé un {type(packed).__name__}, pas un str"
+        return module.unpack(packed)
+    return roundtrip
+
+
+@exercise("pack_strings", {"roundtrip": lambda strs: list(strs)}, forbidden=["json", "pickle", "eval"],
+          required=["pack", "unpack"], student={"roundtrip": _pack_student}, parse=_pack_parse,
+          show={"roundtrip": lambda a: f"unpack(pack({a[0]!r}))"})
+def g_pack_strings(rng):
+    for strs in ([], [""], ["", ""], [" "], ["#"], [":"], ["\n"], ["3#abc"], ["1:", "2:"], ["\\", "\\\\"],
+                 ['"', "'"], ["a" * 1000], ["0"], ["00", "0"], ["é", "中文", "🙂"], ["", "a", ""],
+                 ["4#", "#4", "#", "##"], ["None"], ["[]", "[\"\"]"]):
+        yield "roundtrip", (strs,), "cas limite"
+    yield "roundtrip", ([rand_str(rng, "ab#:\n ,|0123", 0, 30) for _ in range(5000)],), "perf"
+    alphabets = ("abc", "#:0123456789", " \n\t,;|", "\\\"'", "aé中🙂#", "abc#:1 \n")
+    while True:
+        alpha = rng.choice(alphabets)
+        yield "roundtrip", ([rand_str(rng, alpha, 0, 8) for _ in range(rng.randint(0, 8))],)
+
+
+# --- task_order -----------------------------------------------------------
+
+def r_task_order(n, prereqs):
+    succ = [[] for _ in range(n)]
+    indeg = [0] * n
+    for a, b in prereqs:
+        succ[b].append(a)
+        indeg[a] += 1
+    ready = [i for i in range(n) if indeg[i] == 0]
+    heapq.heapify(ready)
+    out = []
+    while ready:
+        u = heapq.heappop(ready)
+        out.append(u)
+        for v in succ[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                heapq.heappush(ready, v)
+    return out if len(out) == n else []
+
+
+def _dag(rng, n, m, cycle=False):
+    order = list(range(n))
+    rng.shuffle(order)
+    pairs = set()
+    for _ in range(m):
+        i, j = sorted(rng.sample(range(n), 2)) if n > 1 else (0, 0)
+        if i != j:
+            pairs.add((order[j], order[i]))
+    if cycle and n > 1:
+        i, j = sorted(rng.sample(range(n), 2))
+        pairs.add((order[i], order[j]))
+    pairs = [list(p) for p in pairs]
+    rng.shuffle(pairs)
+    return pairs
+
+
+@exercise("task_order", {"task_order": r_task_order}, forbidden=["graphlib.TopologicalSorter"])
+def g_task_order(rng):
+    for n, pre in ((0, []), (1, []), (1, [[0, 0]]), (2, [[0, 1]]), (3, [[0, 1], [1, 2], [2, 0]]),
+                   (5, []), (3, [[2, 0], [2, 1]]), (4, [[0, 3], [1, 3], [2, 3]]), (6, [[5, 4], [3, 2]]),
+                   (4, [[1, 0], [2, 1], [3, 2], [1, 3]])):
+        yield "task_order", (n, pre), "cas limite"
+    yield "task_order", (5000, _dag(rng, 5000, 20000)), "perf"
+    yield "task_order", (5000, [[i + 1, i] for i in range(4999)]), "perf"
+    while True:
+        n = rng.randint(2, 12)
+        yield "task_order", (n, _dag(rng, n, rng.randint(0, 2 * n), cycle=rng.random() < 0.3))
+
+
+# --- redundant_link -------------------------------------------------------
+
+def r_redundant_link(edges):
+    parent = list(range(len(edges) + 1))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for u, v in edges:
+        ru, rv = find(u), find(v)
+        if ru == rv:
+            return [u, v]
+        parent[ru] = rv
+    return []
+
+
+def _redundant_graph(rng, n):
+    edges = [[rng.randint(1, i - 1), i] for i in range(2, n + 1)]
+    labels = list(range(1, n + 1))
+    rng.shuffle(labels)
+    edges = [[labels[u - 1], labels[v - 1]] for u, v in edges]
+    present = {frozenset(e) for e in edges}
+    while True:
+        u, v = rng.sample(range(1, n + 1), 2)
+        if frozenset((u, v)) not in present:
+            break
+    edges.append([u, v])
+    rng.shuffle(edges)
+    return [e if rng.random() < 0.5 else e[::-1] for e in edges]
+
+
+@exercise("redundant_link", {"redundant_link": r_redundant_link})
+def g_redundant_link(rng):
+    for edges in ([[1, 2], [2, 3], [3, 1]], [[2, 1], [3, 2], [1, 3]], [[1, 2], [2, 3], [3, 4], [4, 1]],
+                  [[3, 4], [1, 2], [2, 4], [3, 5], [2, 5]], [[1, 3], [3, 4], [1, 5], [3, 5], [2, 3]]):
+        yield "redundant_link", (edges,), "cas limite"
+    yield "redundant_link", (_redundant_graph(rng, 5000),), "perf"
+    while True:
+        yield "redundant_link", (_redundant_graph(rng, rng.randint(3, 12)),)
+
+
+# --- union_find_system ----------------------------------------------------
+
+class RefUnionFind:
+    def __init__(self, n):
+        self.parent = list(range(n))
+
+    def find(self, x):
+        while self.parent[x] != x:
+            self.parent[x] = self.parent[self.parent[x]]
+            x = self.parent[x]
+        return x
+
+    def union(self, x, y):
+        rx, ry = self.find(x), self.find(y)
+        if rx == ry:
+            return False
+        self.parent[rx] = ry
+        return True
+
+    def connected(self, x, y):
+        return self.find(x) == self.find(y)
+
+
+@class_exercise("union_find_system", "UnionFind", RefUnionFind, "uf")
+def g_union_find_system(rng):
+    yield "UnionFind", ((1,), [("connected", (0, 0)), ("union", (0, 0)), ("find_eq", (0, 0))]), "cas limite"
+    yield "UnionFind", ((3,), [("union", (0, 1)), ("union", (1, 0)), ("union", (2, 2)), ("connected", (0, 2)),
+                               ("union", (2, 0)), ("connected", (1, 2))]), "cas limite"
+    n = 20000
+    ops = [("union", (rng.randrange(n), rng.randrange(n))) for _ in range(20000)]
+    ops += [("connected", (rng.randrange(n), rng.randrange(n))) for _ in range(20000)]
+    yield "UnionFind", ((n,), ops), "perf"
+    yield "UnionFind", ((n,), [("union", (i, i + 1)) for i in range(n - 1)] + [("connected", (0, n - 1))]), "perf"
+    while True:
+        n = rng.randint(1, 10)
+        ops = []
+        for _ in range(rng.randint(1, 20)):
+            meth = rng.choice(("union", "union", "connected", "find_eq"))
+            ops.append((meth, (rng.randrange(n), rng.randrange(n))))
+        yield "UnionFind", ((n,), ops)
+
+
+# --- cache_keeper ---------------------------------------------------------
+
+class RefCacheKeeper:
+    def __init__(self, capacity):
+        self.capacity, self.data = capacity, {}
+
+    def get(self, key):
+        if key not in self.data:
+            return -1
+        self.data[key] = self.data.pop(key)
+        return self.data[key]
+
+    def put(self, key, value):
+        self.data.pop(key, None)
+        self.data[key] = value
+        if len(self.data) > self.capacity:
+            del self.data[next(iter(self.data))]
+
+
+@class_exercise("cache_keeper", "CacheKeeper", RefCacheKeeper, "c", void=("put",),
+                forbidden=["collections.OrderedDict"])
+def g_cache_keeper(rng):
+    yield "CacheKeeper", ((1,), [("get", (1,)), ("put", (1, 1)), ("get", (1,)), ("put", (2, 2)), ("get", (1,)),
+                                 ("get", (2,))]), "cas limite"
+    yield "CacheKeeper", ((2,), [("put", (1, 1)), ("put", (1, 10)), ("put", (2, 2)), ("put", (3, 3)),
+                                 ("get", (1,)), ("get", (2,))]), "cas limite"
+    yield "CacheKeeper", ((2,), [("put", (1, 1)), ("put", (2, 2)), ("put", (1, 5)), ("put", (3, 3)),
+                                 ("get", (2,)), ("get", (1,)), ("get", (3,))]), "cas limite"
+    yield "CacheKeeper", ((2,), [("put", (0, 0)), ("get", (0,)), ("put", (-1, -1)), ("get", (-1,))]), "cas limite"
+    ops = []
+    for _ in range(100000):
+        k = rng.randrange(3000)
+        ops.append(("get", (k,)) if rng.random() < 0.5 else ("put", (k, rng.randrange(10 ** 6))))
+    yield "CacheKeeper", ((1000,), ops), "perf"
+    while True:
+        cap = rng.randint(1, 4)
+        ops = []
+        for _ in range(rng.randint(1, 20)):
+            k = rng.randrange(6)
+            ops.append(("get", (k,)) if rng.random() < 0.4 else ("put", (k, rng.randrange(100))))
+        yield "CacheKeeper", ((cap,), ops)
+
+
+# --- min_heap -------------------------------------------------------------
+
+class RefMinHeap:
+    def __init__(self):
+        self.data = []
+
+    def push(self, val):
+        heapq.heappush(self.data, val)
+
+    def pop(self):
+        return heapq.heappop(self.data) if self.data else None
+
+    def peek(self):
+        return self.data[0] if self.data else None
+
+    def size(self):
+        return len(self.data)
+
+
+@class_exercise("min_heap", "MinHeap", RefMinHeap, "h", void=("push",), forbidden=["heapq"])
+def g_min_heap(rng):
+    yield "MinHeap", ((), [("peek", ()), ("pop", ()), ("size", ())]), "cas limite"
+    yield "MinHeap", ((), [("push", (0,)), ("peek", ()), ("pop", ()), ("pop", ()), ("size", ())]), "cas limite"
+    yield "MinHeap", ((), [("push", (2,)), ("push", (2,)), ("push", (-3,)), ("push", (2,)), ("pop", ()),
+                           ("pop", ()), ("size", ()), ("pop", ()), ("pop", ()), ("pop", ())]), "cas limite"
+    ops = [("push", (rng.randint(-10 ** 6, 10 ** 6),)) for _ in range(50000)]
+    ops += [("pop", ()) for _ in range(50000)]
+    yield "MinHeap", ((), ops), "perf"
+    while True:
+        ops = []
+        for _ in range(rng.randint(1, 25)):
+            meth = rng.choice(("push", "push", "push", "pop", "peek", "size"))
+            ops.append((meth, (rng.randint(-20, 20),) if meth == "push" else ()))
+        yield "MinHeap", ((), ops)
+
+
+# --- trie_autocomplete ----------------------------------------------------
+
+def r_trie_autocomplete(words, prefix):
+    return sorted({w for w in words if w.startswith(prefix)})
+
+
+@exercise("trie_autocomplete", {"trie_autocomplete": r_trie_autocomplete})
+def g_trie_autocomplete(rng):
+    for words, prefix in ((["a"], "a"), (["a"], "ab"), (["abc", "abc", "ab"], "ab"), (["Apple", "apple"], "a"),
+                          (["Apple", "apple"], "A"), (["b", "a", "c"], ""), (["car", "car", "car"], ""),
+                          (["ab", "a"], "abc"), (["zeta", "Zeta", "zebra", "ZEBRA"], "ze")):
+        yield "trie_autocomplete", (words, prefix), "cas limite"
+    words = [rand_str(rng, "abcdefgh", 3, 12) for _ in range(20000)]
+    yield "trie_autocomplete", (words, "ab"), "perf"
+    while True:
+        alpha = rng.choice(("ab", "abc", "aAbB", "xyz"))
+        words = [rand_str(rng, alpha, 1, 6) for _ in range(rng.randint(0, 12))]
+        yield "trie_autocomplete", (words, rand_str(rng, alpha, 0, 3))
+
+
+# --- bridge_finder --------------------------------------------------------
+
+def r_bridge_finder(graph):
+    tin, low, timer, bridges = {}, {}, 0, []
+    for root in graph:
+        if root in tin:
+            continue
+        tin[root] = low[root] = timer
+        timer += 1
+        stack = [(root, None, iter(graph[root]))]
+        while stack:
+            u, parent, it = stack[-1]
+            for v in it:
+                if v == parent:
+                    continue
+                if v in tin:
+                    low[u] = min(low[u], tin[v])
+                else:
+                    tin[v] = low[v] = timer
+                    timer += 1
+                    stack.append((v, u, iter(graph.get(v, []))))
+                    break
+            else:
+                stack.pop()
+                if parent is not None:
+                    low[parent] = min(low[parent], low[u])
+                    if low[u] > tin[parent]:
+                        bridges.append((min(u, parent), max(u, parent)))
+    return sorted(bridges)
+
+
+def _graph(rng, n, extra):
+    adj = {i: set() for i in range(n)}
+    for i in range(1, n):
+        if rng.random() < 0.9:
+            j = rng.randrange(i)
+            adj[i].add(j)
+            adj[j].add(i)
+    for _ in range(extra):
+        if n > 1:
+            u, v = rng.sample(range(n), 2)
+            adj[u].add(v)
+            adj[v].add(u)
+    labels = rng.sample(range(n * 3), n)
+    return {labels[u]: sorted(labels[v] for v in vs) for u, vs in adj.items()}
+
+
+@exercise("bridge_finder", {"bridge_finder": r_bridge_finder})
+def g_bridge_finder(rng):
+    for g in ({0: []}, {0: [], 1: []}, {5: [7], 7: [5]}, {0: [1], 1: [0], 2: [3], 3: [2]},
+              {0: [1, 2, 3], 1: [0], 2: [0], 3: [0]}, {0: [1], 1: [0, 2], 2: [1, 3, 4], 3: [2, 4], 4: [2, 3]},
+              {0: [1, 3], 1: [0, 2], 2: [1, 3], 3: [0, 2], 4: []}, {3: [1], 1: [3, 2], 2: [1]}):
+        yield "bridge_finder", (g,), "cas limite"
+    yield "bridge_finder", (_graph(rng, 600, 200),), "perf"
+    yield "bridge_finder", ({i: [j for j in (i - 1, i + 1) if 0 <= j < 500] for i in range(500)},), "perf"
+    while True:
+        n = rng.randint(1, 10)
+        yield "bridge_finder", (_graph(rng, n, rng.randint(0, n)),)

@@ -4,3 +4,4 @@ build/
 *.egg-info/
 exam/
 .DS_Store
+dist/

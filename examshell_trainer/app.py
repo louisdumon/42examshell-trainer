@@ -28,16 +28,24 @@ import unicodedata
 import zlib
 from pathlib import Path
 
-from . import refs
+try:
+    import readline  # flèches haut/bas : historique des commandes
+    readline.set_auto_history(False)
+except ImportError:
+    readline = None
+
+from . import c_grader, refs
 from .i18n import LANGUAGES, strings
 
 SUBJECTS = json.loads((Path(__file__).with_name("subjects.json")).read_text(encoding="utf-8"))
 TEST_COUNT = 50
 EXAM_SECONDS = 3 * 60 * 60
 RANK_NAMES = {
+    2: "C Programming Fundamentals",
     3: "Basic Python Algorithms",
     4: "Medium Python Algorithms",
     5: "Challenging Python Algorithms",
+    6: "In-Depth Python Algorithms",
 }
 
 # --------------------------------------------------------------------------
@@ -155,7 +163,7 @@ def build_tests(name, seed):
         return True
 
     for example in SUBJECTS[name]["examples"]:
-        fname, args = parse_call(example["input"])
+        fname, args = (ex["parse"] or parse_call)(example["input"])
         add(fname, args, "énoncé", check_alts=False)
 
     rng = random.Random(seed * 1_000_003 + zlib.crc32(name.encode()))
@@ -173,7 +181,7 @@ ALLOWED_IMPORTS = ["typing"]
 
 # Prototypes des exos à plusieurs fonctions (subjects.json n'en donne qu'une).
 PROTOTYPES = {
-    "py_compress_decompress": ["def compress(s: str) -> str:", "def decompress(s: str) -> str:"],
+    "compress_decompress": ["def compress(s: str) -> str:", "def decompress(s: str) -> str:"],
 }
 
 
@@ -181,21 +189,37 @@ def forbidden_functions(name):
     return sorted(set(SUBJECTS[name]["forbidden"] + refs.EXERCISES[name]["forbidden"]))
 
 
+def subject_lang(name, lang):
+    """Langue réellement disponible pour l'énoncé : lang si traduit, sinon "en"."""
+    desc = SUBJECTS[name]["description"]
+    text = (desc.get(lang) or "").strip()
+    if lang != "en" and (not text or text == desc["en"].strip()):
+        return "en"
+    return lang
+
+
 def format_subject(name, lang):
     """Énoncé standardisé : définition, puis en-tête fixe, puis exemples."""
     info = SUBJECTS[name]
-    description = info["description"].get(lang) or info["description"]["en"]
+    description = info["description"][subject_lang(name, lang)]
+    if info.get("lang") == "c":
+        return description  # format 42 natif : en-tête, consigne et exemples
     # L'interdiction dans le texte de cryptic_sorter passe dans l'en-tête.
     lines = [l for l in description.strip().splitlines() if not ("sorted()" in l and "list.sort()" in l)]
     description = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-    forbidden = ", ".join(forbidden_functions(name)) or "None"
-    prototype = "\n".join("    " + p for p in PROTOTYPES.get(name, [l for l in info["signature"].splitlines() if l.startswith("def ")]))
-    examples = "\n\n".join(f">>> {e['input']}\n{e['output']}" for e in info["examples"])
-    return (f"{description}\n\n"
-            f"Forbidden Functions: {forbidden}\n"
-            f"Allowed Imports: {', '.join(ALLOWED_IMPORTS)}\n"
-            f"Prototype:\n{prototype}\n\n"
-            f"Examples:\n\n{examples}\n")
+    forbidden = ", ".join(forbidden_functions(name)) or "none"
+    prototype = "\n".join(PROTOTYPES.get(name, [l for l in info["signature"].splitlines()
+                                                 if l.lstrip().startswith(("def ", "class "))]))
+    examples = "".join(f"\t\nInput: {e['input']}\nOutput: {e['output']}\n" for e in info["examples"])
+    return (f"Assignment name:   {name}\n"
+            f"Expected files:    {info['file']}\n"
+            f"Allowed functions: all built-in functions\n"
+            f"Allowed imports:   {', '.join(ALLOWED_IMPORTS) or 'none'}\n"
+            f"Forbidden:         {forbidden}\n\n"
+            f"{'-' * 80}\n\n"
+            f"{description}\n\n"
+            f"{prototype}\n\n"
+            f"Examples:\n{examples}")
 
 
 def import_usages(source):
@@ -243,6 +267,8 @@ def verdict(ok, detail):
 def grademe(root, name, seed):
     """Corrige exam/<exo>/code/<fichier>. Renvoie True si tout passe."""
     info = SUBJECTS[name]
+    if info.get("lang") == "c":
+        return c_grader.grade(sys.modules[__name__], root, name, seed)
     path = root / name / "code" / info["file"]
     print()
     print(f"{GREY}{Path(root.name) / path.relative_to(root)}{RESET}")
@@ -283,7 +309,7 @@ def grademe(root, name, seed):
         verdict(False, T["no_import"])
         return False
 
-    missing = [f for f in refs.EXERCISES[name]["funcs"] if not callable(getattr(module, f, None))]
+    missing = [f for f in refs.EXERCISES[name]["required"] if not callable(getattr(module, f, None))]
     if missing:
         print(f"{RED}✗ {T['func_missing'].format(f=', '.join(missing))}{RESET}")
         verdict(False, T["func_missing_verdict"])
@@ -296,7 +322,8 @@ def grademe(root, name, seed):
     failure = None
     passed = 0
     for test in tests:
-        func = getattr(module, test["fname"])
+        student = refs.EXERCISES[name]["student"].get(test["fname"])
+        func = student(module) if student else getattr(module, test["fname"])
         status, got = call_with_timeout(func, copy.deepcopy(test["args"]), timeout)
         if status == "ok" and got == test["expected"]:
             passed += 1
@@ -315,7 +342,8 @@ def grademe(root, name, seed):
         return True
 
     index, test, status, got = failure
-    call = f"{test['fname']}({', '.join(repr(a) for a in test['args'])})"
+    show = refs.EXERCISES[name]["show"].get(test["fname"])
+    call = show(test["args"]) if show else f"{test['fname']}({', '.join(repr(a) for a in test['args'])})"
     label = T["labels"].get(test["label"], test["label"])
     width = max(len(T["call"]), len(T["expected"]), len(T["got"])) + 1
     print()
@@ -345,9 +373,10 @@ class Session:
         self.mode = mode
         self.seed = seed
         self.lang = lang
-        self.tasks = sorted((n for n, s in SUBJECTS.items() if s["rank"] == rank),
-                            key=lambda n: (SUBJECTS[n]["level"], n))
-        self.levels = sorted({SUBJECTS[n]["level"] for n in self.tasks})
+        self.tasks = sorted(n for n, s in SUBJECTS.items() if s["rank"] == rank)
+        # Tous les exos sont au même niveau : le mode réel en tire autant au hasard qu'il y avait d'étapes.
+        self.levels = list(range(len({SUBJECTS[n]["level"] for n in self.tasks})))
+        self.queue = random.sample(self.tasks, len(self.levels))
         self.level_idx = 0
         self.points = 0
         self.message = ""
@@ -386,29 +415,38 @@ class Session:
             self.draw_clock()
             time.sleep(1)
 
-    def prompt(self, text):
+    def prompt(self, text, history=False):
         self.draw_clock()
         self.ticking.set()
+        if readline:
+            # \001/\002 : readline ignore les codes couleur pour calculer la largeur du prompt.
+            text = ANSI.sub(lambda m: f"\001{m.group(0)}\002", text)
         try:
-            return ask(text)
+            answer = ask(text)
         finally:
             self.ticking.clear()
+        if history and readline and answer:
+            n = readline.get_current_history_length()
+            if not n or readline.get_history_item(n) != answer:
+                readline.add_history(answer)
+        return answer
 
     def by_level(self):
-        return [n for n in self.tasks if SUBJECTS[n]["level"] == self.levels[self.level_idx]]
+        return [self.queue[self.level_idx]]
 
     def prepare(self):
         """Crée exam/<exo>/code/ et écrit l'énoncé dans exam/<exo>/subjects/."""
         base = self.root / self.task
         (base / "code").mkdir(parents=True, exist_ok=True)
         (base / "subjects").mkdir(parents=True, exist_ok=True)
-        (base / "subjects" / f"{self.task}.{self.lang}.txt").write_text(
+        (base / "subjects" / f"{self.task}.{subject_lang(self.task, self.lang)}.txt").write_text(
             format_subject(self.task, self.lang), encoding="utf-8")
 
     def points_bar(self):
         filled = self.points * 40 // 100
         return (f"{BOLD}{T['points']}{RESET}  {GREEN}{'━' * filled}{RESET}"
-                f"{GREY}{'━' * (40 - filled)}{RESET}  {BOLD}{self.points}{RESET}/100")
+                f"{GREY}{'━' * (40 - filled)}{RESET}  {BOLD}{self.points}{RESET}/100"
+                f"  {GREY}·{RESET}  {BOLD}{T['level_of'].format(i=self.level_idx, n=len(self.levels))}{RESET}")
 
     def screen(self):
         clear()
@@ -416,7 +454,7 @@ class Session:
         real = self.mode == "real"
         color = CYAN if real else YELLOW
         title = T["welcome_real"] if real else T["welcome_practice"]
-        panel([f"{BOLD}{title}{RESET} {GREY}· {self.rank:02d} {RANK_NAMES.get(self.rank, '')} · {LANGUAGES[self.lang]}{RESET}"],
+        panel([f"{BOLD}{title}{RESET} {GREY}· {RANK_NAMES.get(self.rank, '')} · {LANGUAGES[self.lang]}{RESET}"],
               color=color, heavy=True)
         if real and not COLOR:
             print(self.clock())
@@ -424,19 +462,15 @@ class Session:
         rule(self.task, color)
         if real:
             print(self.points_bar())
-        level = f"{info['level']} ({info['difficulty']})"
-        if real:
-            level += f"  {GREY}{T['level_of'].format(i=self.level_idx + 1, n=len(self.levels))}{RESET}"
-        labels = [T["level"], T["subject"], T["code"]]
+        labels = [T["subject"], T["code"]]
         w = max(len(x) for x in labels) + 2
         here = Path(self.root.name) / self.task
-        print(f"{BOLD}{T['level']:<{w}}{RESET}{level}")
-        print(f"{BOLD}{T['subject']:<{w}}{RESET}{DIM}{here / 'subjects' / f'{self.task}.{self.lang}.txt'}{RESET}")
+        print(f"{BOLD}{T['subject']:<{w}}{RESET}{DIM}{here / 'subjects' / f'{self.task}.{subject_lang(self.task, self.lang)}.txt'}{RESET}")
         print(f"{BOLD}{T['code']:<{w}}{RESET}{DIM}{here / 'code' / info['file']}{RESET}")
         print()
         commands = [("grademe", T["cmd_grademe"]), ("subject", T["cmd_subject"])]
         if not real:
-            commands += [("list", T["cmd_list"]), ("choose", T["cmd_choose"]), ("skip", T["cmd_skip"])]
+            commands += [("choose", T["cmd_choose"]), ("skip", T["cmd_skip"])]
         commands += [("lang", T["cmd_lang"]), ("status", T["cmd_status"]), ("finish", T["cmd_finish"])]
         print(f"{MAGENTA}{BOLD}{T['commands']}{RESET}")
         for cmd, desc in commands:
@@ -449,15 +483,17 @@ class Session:
         print()
         rule(f"{T['subject']} · {self.task}", MAGENTA)
         text = format_subject(self.task, self.lang)
-        text = re.sub(r"^(Forbidden Functions:|Allowed Imports:|Prototype:|Examples:)", f"{BOLD}\\1{RESET}",
+        text = re.sub(r"^(Assignment name:|Expected files:|Allowed functions:|Allowed imports:|Forbidden:|Examples:|Input:|Output:)", f"{BOLD}\\1{RESET}",
                       text, flags=re.M)
         print(re.sub(r"^>>> ", f"{GREY}>>>{RESET} ", text, flags=re.M))
 
-    def list_tasks(self):
-        print()
-        for i, n in enumerate(self.tasks, start=1):
-            mark = f"{YELLOW}▸{RESET}" if n == self.task else " "
-            print(f" {mark} {GREY}{i:>2}{RESET}  {n:<34} {GREY}{T['level'].lower()} {SUBJECTS[n]['level']}{RESET}")
+    def choose_task(self):
+        options = list(self.tasks)
+        i = select(T["cmd_choose"], options, YELLOW, start=self.tasks.index(self.task), cancel=True)
+        if i is not None:
+            self.task = self.tasks[i]
+            self.prepare()
+        self.screen()
 
     def on_success(self):
         if self.mode != "real":
@@ -481,7 +517,7 @@ class Session:
         self.screen()
         while True:
             prompt = f"\n{CYAN if self.mode == 'real' else YELLOW}{BOLD}examshell{RESET}> "
-            cmd = self.prompt(prompt)
+            cmd = self.prompt(prompt, history=True)
             if cmd == "grademe" and self.deadline and self.time_left() == 0:
                 print(f"{RED}{BOLD}{T['time_up']}{RESET} {BOLD}{self.points}/100{RESET}")
                 return
@@ -505,16 +541,8 @@ class Session:
                 score = f" {BOLD}{self.points}/100{RESET}" if self.mode == "real" else ""
                 print(f"{YELLOW}{T['exam_over']}{RESET}{score}")
                 return
-            elif self.mode == "practice" and cmd == "list":
-                self.list_tasks()
-            elif self.mode == "practice" and cmd.startswith("choose"):
-                arg = cmd[6:].strip() or ask(T["number_prompt"].format(n=len(self.tasks)))
-                if arg.isdigit() and 1 <= int(arg) <= len(self.tasks):
-                    self.task = self.tasks[int(arg) - 1]
-                    self.prepare()
-                    self.screen()
-                else:
-                    print(f"{RED}{T['invalid_number']}{RESET}")
+            elif self.mode == "practice" and cmd == "choose":
+                self.choose_task()
             elif self.mode == "practice" and cmd == "skip":
                 i = self.tasks.index(self.task)
                 self.task = self.tasks[(i + 1) % len(self.tasks)]
@@ -540,15 +568,18 @@ def read_key():
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
     if ch in ("\r", "\n"):
         return "enter"
-    if ch in ("\x03", "\x04", "q"):
+    if ch in ("\x03", "\x04"):
+        return "abort"
+    if ch == "q":
         return "quit"
     return {"k": "up", "j": "down"}.get(ch, ch)
 
 
-def select(title, options, color=CYAN):
+def select(title, options, color=CYAN, start=0, cancel=False):
     """Menu : flèches haut/bas (ou j/k) puis Entrée. Renvoie l'indice choisi.
 
     Sans terminal interactif (entrée redirigée), on tape le numéro de l'option.
+    Avec cancel=True, q renvoie None au lieu de quitter.
     """
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         clear()
@@ -556,13 +587,15 @@ def select(title, options, color=CYAN):
         answer = ask("\n> ", [str(i) for i in range(1, len(options) + 1)])
         return int(answer) - 1
 
-    index = 0
+    index, top = start, 0
     print("\033[?25l", end="")
     try:
         while True:
             clear()
+            rows = max(3, shutil.get_terminal_size().lines - 6)
+            top = min(max(top, index - rows + 1), index, max(0, len(options) - rows))
             lines = [f"{color}{BOLD}❯ {opt}{RESET}" if i == index else f"{GREY}  {ANSI.sub('', opt)}{RESET}"
-                     for i, opt in enumerate(options)]
+                     for i, opt in enumerate(options) if top <= i < top + rows]
             panel(lines, title=title)
             print(f"\n{GREY}↑ ↓  ·  {T['nav_hint']}{RESET}", flush=True)
             key = read_key()
@@ -570,11 +603,13 @@ def select(title, options, color=CYAN):
                 index = (index - 1) % len(options)
             elif key == "down":
                 index = (index + 1) % len(options)
-            elif key.isdigit() and 1 <= int(key) <= len(options):
+            elif key.isdigit() and 1 <= int(key) <= len(options) <= 9:
                 return int(key) - 1
             elif key == "enter":
                 return index
-            elif key == "quit":
+            elif key == "quit" and cancel:
+                return None
+            elif key in ("quit", "abort"):
                 print("\033[?25h")
                 raise SystemExit(0)
     finally:
@@ -588,7 +623,7 @@ def choose_lang():
 
 def choose_rank():
     ranks = sorted({s["rank"] for s in SUBJECTS.values()})
-    options = [f"{r:02d}  {RANK_NAMES.get(r, '')}" for r in ranks]
+    options = [RANK_NAMES.get(r, str(r)) for r in ranks]
     return ranks[select(T["choose_rank"], options)]
 
 
