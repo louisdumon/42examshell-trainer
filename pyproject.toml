@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "examshell-trainer"
+version = "1.0.0"
+description = "Interactive exam shell (ranks 3-5) with ~50 tests per exercise"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+examshell = "examshell_trainer.app:main"
+
+[tool.setuptools]
+packages = ["examshell_trainer"]
+
+[tool.setuptools.package-data]
+examshell_trainer = ["subjects.json"]
