@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "examshell"
-version = "1.1.1"
+version = "1.1.2"
 description = "42-style Python exam shell with a stricter grader (~50 tests per exercise)"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
@@ -17,6 +17,9 @@ classifiers = [
     "Operating System :: POSIX",
     "Topic :: Education",
 ]
+
+[project.urls]
+GitHub = "https://github.com/louisdumon/42examshell-trainer"
 
 [project.scripts]
 examshell = "examshell_trainer.app:main"
